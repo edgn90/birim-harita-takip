@@ -6,32 +6,47 @@ from streamlit_folium import st_folium
 st.set_page_config(page_title="Birim Harita Takip Sistemi", layout="wide")
 
 # Google Sheets tablo kimliğinizi buraya yazın
-SHEET_ID = "1tOqL-lVLWFse1SnEaRVjr-om4KeSb-pAHcGmmcy686U"
+SHEET_ID = "BURAYA_GOOGLE_SHEETS_ID_YAZIN"
 GID = "0"  # İlk sekme için 0, farklı sekme ise URL'deki gid numarası
 CSV_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=csv&gid={GID}"
 
-# Harita işaretçileri için renk paleti ve Türkçe karşılıkları
+# Listede tanımlı olmayan yeni kategoriler için otomatik yedek palet
 RENK_PALETI = [
-    ("green", "Yeşil", "#28a745"),
-    ("blue", "Mavi", "#007bff"),
-    ("red", "Kırmızı", "#dc3545"),
-    ("orange", "Turuncu", "#fd7e14"),
     ("purple", "Mor", "#6f42c1"),
-    ("gray", "Gri", "#6c757d"),
     ("cadetblue", "Petrol Mavisi", "#5f9ea0"),
-    ("darkred", "Koyu Kırmızı", "#8b0000"),
     ("darkgreen", "Koyu Yeşil", "#006400"),
     ("pink", "Pembe", "#e83e8c"),
+    ("darkblue", "Lacivert", "#003366"),
+    ("lightblue", "Açık Mavi", "#5bc0de"),
+    ("lightgreen", "Açık Yeşil", "#90ee90"),
+    ("beige", "Bej", "#d2b48c"),
 ]
 
-# Sabit anlamlı varsayılan renk eşleşmeleri
+# Sabit kategori-renk eşleştirmeleri (Anahtarlar küçük harf yazılmalıdır)
+# Biçim: "kategori adı": ("folium_ikon_rengi", "#lejant_hex_kodu")
 SABIT_RENKLER = {
-    "Aktif": ("green", "#28a745"),
-    "Yakında Açılacak": ("gray", "#6c757d"),
-    "Planlama": ("orange", "#fd7e14"),
-    "Pasif": ("red", "#dc3545"),
-    "KETEM": ("blue", "#007bff"),
-    "Entegre Hastane": ("red", "#dc3545"),
+    # Birim Türleri
+    "ketem": ("blue", "#007bff"),
+    "entegre hastane": ("red", "#dc3545"),
+    "shm": ("green", "#28a745"),
+    "sağlıklı hayat merkezi": ("green", "#28a745"),
+    "asm": ("cadetblue", "#5f9ea0"),
+    "aile sağlığı merkezi": ("cadetblue", "#5f9ea0"),
+    "mobil tarama aracı": ("purple", "#6f42c1"),
+
+    # Açılış / Hizmet Durumları
+    "aktif": ("green", "#28a745"),
+    "yakında açılacak": ("gray", "#6c757d"),
+    "yakında açılacaklar": ("gray", "#6c757d"),
+    "planlama": ("orange", "#fd7e14"),
+    "kurulum aşamasında": ("orange", "#fd7e14"),
+    "pasif": ("darkred", "#8b0000"),
+    "kapalı": ("darkred", "#8b0000"),
+
+    # Tarama / Özellik Sütunları (Mamografi, HPV, GGK vb.)
+    "var": ("green", "#28a745"),
+    "yok": ("red", "#dc3545"),
+    "devam ediyor": ("orange", "#fd7e14"),
 }
 
 
@@ -40,7 +55,6 @@ def veriyi_yukle(url: str) -> pd.DataFrame:
     df = pd.read_csv(url)
     df.columns = [str(c).strip() for c in df.columns]
 
-    # Virgüllü ondalık koordinatları noktaya çevir ve sayıya dönüştür
     for col in ["Enlem", "Boylam"]:
         if col in df.columns:
             df[col] = (
@@ -51,7 +65,6 @@ def veriyi_yukle(url: str) -> pd.DataFrame:
             )
             df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    # Geçerli koordinatı olan satırları tut
     df = df.dropna(subset=["Enlem", "Boylam"]).copy()
     return df
 
@@ -74,18 +87,21 @@ if df.empty:
     st.warning("Tabloda geçerli Enlem ve Boylam değerine sahip kayıt bulunamadı.")
     st.stop()
 
-# Renklendirme için kullanılabilecek özellik sütunlarını bul
 haric_sutunlar = {"Birim_Adi", "Enlem", "Boylam", "Not", "Sorumlu_Telefon"}
 ozellik_sutunlari = [c for c in df.columns if c not in haric_sutunlar]
 
 with st.sidebar:
+    varsayilan_indeks = (
+        ozellik_sutunlari.index("Birim_Turu")
+        if "Birim_Turu" in ozellik_sutunlari
+        else (ozellik_sutunlari.index("Durum") if "Durum" in ozellik_sutunlari else 0)
+    )
     renk_sutunu = st.selectbox(
         "Renklendirme Özelliği Seçin",
         options=ozellik_sutunlari if ozellik_sutunlari else df.columns.tolist(),
-        index=ozellik_sutunlari.index("Durum") if "Durum" in ozellik_sutunlari else 0,
+        index=varsayilan_indeks,
     )
 
-    # Seçili özelliğe göre filtreleme
     df[renk_sutunu] = df[renk_sutunu].fillna("Belirtilmemiş").astype(str).str.strip()
     tum_degerler = sorted(df[renk_sutunu].unique().tolist())
     secili_degerler = st.multiselect(
@@ -102,18 +118,18 @@ with st.sidebar:
 
 df_filtreli = df[df[renk_sutunu].isin(secili_degerler)].copy()
 
-# Her benzersiz özellik değerine renk ata
+# Sabit renkleri büyük/küçük harf duyarsız eşleştir, olmayanlara paletten renk ver
 renk_haritasi = {}
 palet_indeksi = 0
 for deger in tum_degerler:
-    if deger in SABIT_RENKLER:
-        renk_haritasi[deger] = SABIT_RENKLER[deger]
+    anahtar = deger.strip().lower()
+    if anahtar in SABIT_RENKLER:
+        renk_haritasi[deger] = SABIT_RENKLER[anahtar]
     else:
         folium_renk, _, hex_kod = RENK_PALETI[palet_indeksi % len(RENK_PALETI)]
         renk_haritasi[deger] = (folium_renk, hex_kod)
         palet_indeksi += 1
 
-# Harita merkezini mevcut koordinatların ortalamasına göre ayarla
 merkez_lat = df_filtreli["Enlem"].mean() if not df_filtreli.empty else 41.0151
 merkez_lon = df_filtreli["Boylam"].mean() if not df_filtreli.empty else 28.9795
 
@@ -124,7 +140,6 @@ for _, satir in df_filtreli.iterrows():
     folium_renk, _ = renk_haritasi.get(ozellik_degeri, ("blue", "#007bff"))
     birim_adi = satir.get("Birim_Adi", "Birim")
 
-    # Tablodaki tüm sütunları popup kartında listele
     satirlar_html = ""
     for sutun in df_filtreli.columns:
         if sutun not in ["Enlem", "Boylam"] and pd.notna(satir[sutun]):
@@ -144,14 +159,14 @@ for _, satir in df_filtreli.iterrows():
         icon=folium.Icon(color=folium_renk, icon="info-sign"),
     ).add_to(harita)
 
-# Harita üzerinde sağ altta otomatik renk lejandı göster
 lejant_ogeleri = ""
 for deger, (_, hex_kod) in renk_haritasi.items():
     adet = int((df_filtreli[renk_sutunu] == deger).sum())
     lejant_ogeleri += f"""
     <div style="display: flex; align-items: center; margin-bottom: 4px;">
         <span style="width: 12px; height: 12px; background-color: {hex_kod};
-                     border-radius: 50%; display: inline-block; margin-right: 8px;"></span>
+                     border-radius: 50%; display: inline-block; margin-right: 8px;
+                     border: 1px solid rgba(0,0,0,0.2);"></span>
         <span>{deger} ({adet})</span>
     </div>
     """
@@ -168,7 +183,6 @@ lejant_html = f"""
 """
 harita.get_root().html.add_child(folium.Element(lejant_html))
 
-# Üst özet metrikleri ve harita görünümü
 col1, col2 = st.columns([3, 1])
 with col1:
     st_folium(harita, width=None, height=620, returned_objects=[])
