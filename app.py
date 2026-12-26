@@ -6,7 +6,7 @@ from streamlit_folium import st_folium
 st.set_page_config(page_title="Birim Harita Takip Sistemi", layout="wide")
 
 # Google Sheets tablo kimliğinizi buraya yazın
-SHEET_ID = "BURAYA_GOOGLE_SHEETS_ID_YAZIN"
+SHEET_ID = "1tOqL-lVLWFse1SnEaRVjr-om4KeSb-pAHcGmmcy686U"
 GID = "0"  # İlk sekme için 0, farklı sekme ise URL'deki gid numarası
 CSV_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=csv&gid={GID}"
 
