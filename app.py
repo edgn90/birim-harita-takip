@@ -49,14 +49,12 @@ def veriyi_yukle(url: str) -> tuple[pd.DataFrame, int]:
     df = pd.read_csv(url)
     df.columns = [str(c).strip() for c in df.columns]
 
-    # Metin sütunlarındaki baştaki/sondaki boşlukları temizle
     for col in df.columns:
         if df[col].dtype == object:
             df[col] = df[col].apply(lambda x: str(x).strip() if pd.notna(x) else x)
 
     toplam_kayit = len(df)
 
-    # Tek sütundaki "enlem, boylam" koordinatını ayır
     if "koordinat" in df.columns:
         parcalar = (
             df["koordinat"]
@@ -68,7 +66,6 @@ def veriyi_yukle(url: str) -> tuple[pd.DataFrame, int]:
             df["Enlem"] = pd.to_numeric(parcalar[0].str.strip(), errors="coerce")
             df["Boylam"] = pd.to_numeric(parcalar[1].str.strip(), errors="coerce")
 
-    # Alternatif olarak ayrı Enlem/Boylam sütunları varsa onları da destekle
     if "Enlem" not in df.columns or "Boylam" not in df.columns:
         df["Enlem"] = pd.NA
         df["Boylam"] = pd.NA
@@ -96,7 +93,6 @@ if df.empty:
     st.warning("Tabloda geçerli koordinat değerine sahip kayıt bulunamadı.")
     st.stop()
 
-# Renklendirme ölçütü olarak kullanılabilecek özellik sütunları
 haric_sutunlar = {"kurum", "adres", "koordinat", "Enlem", "Boylam", "Not"}
 ozellik_sutunlari = [c for c in df.columns if c not in haric_sutunlar]
 
@@ -129,7 +125,6 @@ with st.sidebar:
 
 df_filtreli = df[df[renk_sutunu].isin(secili_degerler)].copy()
 
-# Kategori değerlerine sabit veya paletten renk ata
 renk_haritasi = {}
 palet_indeksi = 0
 for deger in tum_degerler:
@@ -144,7 +139,14 @@ for deger in tum_degerler:
 merkez_lat = float(df_filtreli["Enlem"].mean()) if not df_filtreli.empty else 41.0151
 merkez_lon = float(df_filtreli["Boylam"].mean()) if not df_filtreli.empty else 28.9795
 
-harita = folium.Map(location=[merkez_lat, merkez_lon], zoom_start=10, tiles="CartoDB positron")
+# API anahtarı gerektirmeyen Sokak Haritası (varsayılan) ve Uydu Görünümü katmanları
+harita = folium.Map(location=[merkez_lat, merkez_lon], zoom_start=10, tiles=None)
+folium.TileLayer("OpenStreetMap", name="Sokak Haritası").add_to(harita)
+folium.TileLayer(
+    tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    attr="Esri",
+    name="Uydu Görünümü",
+).add_to(harita)
 
 for _, satir in df_filtreli.iterrows():
     ozellik_degeri = satir[renk_sutunu]
@@ -171,6 +173,8 @@ for _, satir in df_filtreli.iterrows():
         tooltip=f"{birim_adi} ({ozellik_degeri})",
         icon=folium.Icon(color=folium_renk, icon="info-sign"),
     ).add_to(harita)
+
+folium.LayerControl(position="topright").add_to(harita)
 
 lejant_ogeleri = ""
 for deger, (_, hex_kod) in renk_haritasi.items():
@@ -205,7 +209,6 @@ with col2:
     m2.metric("İlçe Sayısı", df_filtreli["Ilce"].nunique() if "Ilce" in df_filtreli.columns else 0)
 
     gosterilecek_sutunlar = [c for c in ["kurum", "Ilce", renk_sutunu] if c in df_filtreli.columns]
-    # renk_sutunu zaten Ilce ise tekrar etmesini önle
     gosterilecek_sutunlar = list(dict.fromkeys(gosterilecek_sutunlar))
     st.dataframe(
         df_filtreli[gosterilecek_sutunlar],
